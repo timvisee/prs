@@ -59,8 +59,12 @@ impl<'a> Alias<'a> {
             .map_err(Err::NormalizePath)?;
         let link_secret = Secret::from(&store, path.clone());
 
+        // Never replace the secret we're about to use
+        secret.ensure_not_at(&path)?;
+
         // Check if destination already exists if not forcing
-        if !matcher_main.force() && path.is_file() {
+        let exists = path.is_file() || path.is_symlink();
+        if !matcher_main.force() && exists {
             eprintln!("A secret at '{}' already exists", path.display(),);
             if !cli::prompt_yes("Overwrite?", Some(true), &matcher_main) {
                 if matcher_main.verbose() {
@@ -68,8 +72,10 @@ impl<'a> Alias<'a> {
                 }
                 error::quit();
             }
+        }
 
-            // Remove existing file so we can overwrite
+        // Remove existing file so we can overwrite
+        if exists {
             fs::remove_file(&path).map_err(Err::RemoveExisting)?;
         }
 

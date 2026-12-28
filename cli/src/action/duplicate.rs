@@ -58,6 +58,9 @@ impl<'a> Duplicate<'a> {
             .map_err(Err::NormalizePath)?;
         let new_secret = Secret::from(&store, path.clone());
 
+        // Never replace the secret we're about to use
+        secret.ensure_not_at(&path)?;
+
         // Check if destination already exists if not forcing
         if !matcher_main.force() && path.is_file() {
             eprintln!("A secret at '{}' already exists", path.display(),);
@@ -67,6 +70,11 @@ impl<'a> Duplicate<'a> {
                 }
                 error::quit();
             }
+        }
+
+        // Replace an alias itself, copying to it would overwrite its target
+        if path.is_symlink() {
+            fs::remove_file(&path).map_err(Err::Copy)?;
         }
 
         // Copy secret

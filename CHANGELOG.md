@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.10 (2026-12-28)
+- Fix secret being destroyed when duplicating, aliasing or moving it onto itself
+- Fix secret name and command alias completions in zsh
+
 ## 0.5.9 (2026-09-15)
 - Fix GPG output parsing with custom `gpg.conf`
 

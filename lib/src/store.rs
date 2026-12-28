@@ -242,6 +242,36 @@ impl Secret {
 
         Ok(Secret::from(store, path))
     }
+
+    /// Ensure the file at `path` can be replaced without losing this secret.
+    ///
+    /// Errors if `path` is this secret, or if this secret is an alias that goes through `path`.
+    pub fn ensure_not_at(&self, path: &Path) -> Result<()> {
+        let dest = location(path);
+        let mut current = self.path.clone();
+
+        // Follow the chain of aliases, stop if it loops
+        let mut seen = vec![];
+        while !seen.contains(&current) {
+            ensure!(location(&current) != dest, Err::SameSecret(path.into()));
+            let Ok(target) = fs::read_link(&current) else {
+                break;
+            };
+            let next = location(&current.parent().unwrap().join(target));
+            seen.push(current);
+            current = next;
+        }
+
+        Ok(())
+    }
+}
+
+/// Get the canonical location of a file, without following the file itself if it is a symlink.
+fn location(path: &Path) -> PathBuf {
+    match (path.parent().map(Path::canonicalize), path.file_name()) {
+        (Some(Ok(parent)), Some(name)) => parent.join(name),
+        _ => path.into(),
+    }
 }
 
 /// Get relative path in given root.
@@ -436,4 +466,54 @@ pub enum Err {
 
     #[error("cannot use directory as target without name hint")]
     TargetDirWithoutNamehint(PathBuf),
+
+    #[error("source and destination are the same secret: {0}")]
+    SameSecret(PathBuf),
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn secret_ensure_not_at() {
+        let root = std::env::temp_dir().join(format!("prs-ensure-not-at-{}", std::process::id()));
+        fs::create_dir_all(root.join("dir")).unwrap();
+        let at = |name: &str| root.join(name);
+        fs::write(at("a.gpg"), "a").unwrap();
+        fs::write(at("dir/b.gpg"), "b").unwrap();
+        symlink("../a.gpg", at("dir/alias.gpg")).unwrap();
+        symlink("./dir/alias.gpg", at("chain.gpg")).unwrap();
+        symlink("./loop.gpg", at("loop.gpg")).unwrap();
+
+        // (secret, destination, whether the destination may be replaced)
+        let set = [
+            ("a.gpg", "a.gpg", false),
+            ("a.gpg", "dir/../a.gpg", false),
+            ("a.gpg", "dir/b.gpg", true),
+            ("a.gpg", "new.gpg", true),
+            // Replacing an alias does not touch its target
+            ("a.gpg", "dir/alias.gpg", true),
+            // An alias needs everything it goes through
+            ("dir/alias.gpg", "dir/alias.gpg", false),
+            ("dir/alias.gpg", "a.gpg", false),
+            ("chain.gpg", "dir/alias.gpg", false),
+            ("chain.gpg", "a.gpg", false),
+            ("chain.gpg", "dir/b.gpg", true),
+            ("loop.gpg", "loop.gpg", false),
+            ("loop.gpg", "a.gpg", true),
+        ];
+        let results = set.map(|(secret, dest, _)| {
+            Secret::in_root(&root, at(secret))
+                .ensure_not_at(&at(dest))
+                .is_ok()
+        });
+        fs::remove_dir_all(&root).unwrap();
+
+        for ((secret, dest, allowed), result) in set.into_iter().zip(results) {
+            assert_eq!(result, allowed, "{secret} to {dest}");
+        }
+    }
 }

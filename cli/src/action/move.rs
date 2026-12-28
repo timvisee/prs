@@ -61,6 +61,9 @@ impl<'a> Move<'a> {
             .map_err(Err::NormalizePath)?;
         let new_secret = Secret::from(&store, path.clone());
 
+        // Never replace the secret we're about to use
+        secret.ensure_not_at(&path)?;
+
         // Check if destination already exists if not forcing
         if !matcher_main.force() && path.is_file() {
             eprintln!("A secret at '{}' already exists", path.display(),);
